@@ -1,0 +1,54 @@
+name: Vinyl watcher
+
+on:
+  schedule:
+    # Every 5 minutes, but not exactly on the hour, when GitHub is busiest.
+    - cron: "2-59/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "test = send a test notification, check = check the shop now"
+        type: choice
+        options: [test, check]
+        default: test
+
+permissions:
+  contents: write   # needed to save last_seen.json
+
+concurrency:
+  group: vinyl-watcher   # never run two checks at the same time
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Make sure the secret exists
+        run: |
+          if [ -z "$NTFY_TOPIC" ]; then
+            echo "::error::Add a repository secret called NTFY_TOPIC first."
+            exit 1
+          fi
+
+      - name: Send a test notification
+        if: inputs.mode == 'test'
+        run: python3 vinyl_watcher.py --test
+
+      - name: Check the shop
+        if: inputs.mode != 'test'
+        run: python3 vinyl_watcher.py --once
+
+      - name: Remember what the shop looked like
+        if: inputs.mode != 'test'
+        run: |
+          git add last_seen.json
+          if ! git diff --cached --quiet; then
+            git config user.name "vinyl-watcher"
+            git config user.email "vinyl-watcher@users.noreply.github.com"
+            git commit -m "Shop changed"
+            git push
+          fi
